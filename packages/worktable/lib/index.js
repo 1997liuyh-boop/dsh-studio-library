@@ -115,7 +115,7 @@ function resolveDshHomeSafe() {
   cachedDshHome = baseDshHome();
   return cachedDshHome;
 }
-var PLUGIN_VERSION = false ? "dev" : "0.6.7";
+var PLUGIN_VERSION = false ? "dev" : "0.6.8";
 var name = "dsh-worktable";
 var inject = ["webServer", "sessions", "connection"];
 var HEALTH_PATH = "/api/worktable/health";
