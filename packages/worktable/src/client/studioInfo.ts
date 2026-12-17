@@ -24,15 +24,20 @@ export interface StudioReleaseInfo {
 /** 存储快照。 */
 export interface StudioInfoSnapshot {
   info: Record<string, StudioReleaseInfo>
+  /** 服务端实际登记的工作室；尚未成功读取时为 null。 */
+  catalogIds: readonly string[] | null
+  /** 本次页面会话中已卸载或停用的工作室。 */
+  removed: readonly string[]
   /** 正在更新的工作室标识 */
   upgrading: string | null
   /** 最近一次更新失败的原因 */
   error: string
 }
 
-let snapshot: StudioInfoSnapshot = { info: {}, upgrading: null, error: '' }
+let snapshot: StudioInfoSnapshot = { info: {}, catalogIds: null, removed: [], upgrading: null, error: '' }
 const listeners = new Set<() => void>()
 let loading: Promise<void> | null = null
+let catalogRevision = 0
 
 function publish(next: Partial<StudioInfoSnapshot>) {
   snapshot = { ...snapshot, ...next }
@@ -43,6 +48,19 @@ function mergeInfo(patch: Record<string, Partial<StudioReleaseInfo>>) {
   const info = { ...snapshot.info }
   for (const [id, value] of Object.entries(patch)) info[id] = { hasUpdate: false, ...info[id], ...value }
   publish({ info })
+}
+
+/** 卸载确认成功后立即隐藏旧客户端卡片；旧目录请求不得把它恢复。 */
+export function markStudioRemoved(id: string): void {
+  catalogRevision++
+  publish({ removed: [...new Set([...snapshot.removed, id])] })
+}
+
+/** 工作室卡片同时服从宿主目录与卸载结果，其他项目卡片保持自身登记状态。 */
+export function studioCardAvailable(cardId: string, state: Pick<StudioInfoSnapshot, 'catalogIds' | 'removed'>): boolean {
+  if (!cardId.startsWith('studio-')) return true
+  const id = studioIdOf(cardId)
+  return !state.removed.includes(id) && (state.catalogIds === null || state.catalogIds.includes(id))
 }
 
 /** 侧栏 / 控制室卡片标识（studio-film）→ 工作室标识（film）。 */
@@ -127,8 +145,13 @@ export function refreshStudioInfo(): Promise<void> {
   if (loading) return loading
   loading = (async () => {
     try {
+      const revision = catalogRevision
       const catalog = await fetch('/studio-projects/control/studios', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)
-      if (catalog) mergeInfo(readCatalog(catalog))
+      if (Array.isArray(catalog?.studios) && revision === catalogRevision) {
+        const catalogIds = catalog.studios.filter((row: any) => typeof row?.id === 'string' && !row.pendingRemoval).map((row: any) => row.id as string)
+        publish({ catalogIds, removed: snapshot.removed.filter(id => !catalogIds.includes(id)) })
+        mergeInfo(readCatalog(catalog))
+      }
       const report = await fetch('/studio-projects/updates', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)
       if (!report) return
       const first = readUpdateReport(report)

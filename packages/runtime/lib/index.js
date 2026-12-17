@@ -2289,6 +2289,11 @@ var StudioProjects = class {
   entries() {
     return [...this.pages.values()];
   }
+  /** 卸载成功或已停用后撤销页面；旧插件的 disposer 不影响后续重新安装的页面。 */
+  unregister(id) {
+    const page = this.pages.get(id);
+    if (page && this.pages.delete(id)) this.notify("unregister", page);
+  }
   has(id) {
     return this.pages.has(id);
   }
@@ -5440,19 +5445,23 @@ var StudioUpdates = class {
   }
   async studioPackages() {
     return Promise.all(this.registry.entries().map(async (page) => {
-      const base = dirname(resolve2(page.root));
-      const pkg = object(JSON.parse(await readFile2(join(base, "package.json"), "utf8")));
-      if (typeof pkg.name !== "string" || !/^dsh-studio-[a-z0-9-]+$/.test(pkg.name) || typeof pkg.version !== "string" || !import_semver.default.valid(pkg.version)) throw new UpdateFailure("metadata");
-      const repositoryUrl = typeof pkg.repository === "string" ? pkg.repository : object(pkg.repository).url;
-      const repository = this.options.repositories[pkg.name] ?? (typeof repositoryUrl === "string" ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repositoryUrl)?.[1] : void 0);
-      let upstreamVersion;
       try {
-        const upstream = object(JSON.parse(await readFile2(join(base, "UPSTREAM.json"), "utf8")));
-        if (typeof upstream.version === "string") upstreamVersion = upstream.version;
+        const base = dirname(resolve2(page.root));
+        const pkg = object(JSON.parse(await readFile2(join(base, "package.json"), "utf8")));
+        if (typeof pkg.name !== "string" || !/^dsh-studio-[a-z0-9-]+$/.test(pkg.name) || typeof pkg.version !== "string" || !import_semver.default.valid(pkg.version)) throw new UpdateFailure("metadata");
+        const repositoryUrl = typeof pkg.repository === "string" ? pkg.repository : object(pkg.repository).url;
+        const repository = this.options.repositories[pkg.name] ?? (typeof repositoryUrl === "string" ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repositoryUrl)?.[1] : void 0);
+        let upstreamVersion;
+        try {
+          const upstream = object(JSON.parse(await readFile2(join(base, "UPSTREAM.json"), "utf8")));
+          if (typeof upstream.version === "string") upstreamVersion = upstream.version;
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw new UpdateFailure("metadata");
+        }
+        return { id: page.id, name: page.name ?? page.id, packageName: pkg.name, version: pkg.version, ...repository ? { repository } : {}, ...upstreamVersion ? { upstreamVersion } : {} };
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw new UpdateFailure("metadata");
+        return { id: page.id, name: page.name ?? page.id, packageName: "dsh-studio-" + page.id, version: "", metadataIssue: true };
       }
-      return { id: page.id, name: page.name ?? page.id, packageName: pkg.name, version: pkg.version, ...repository ? { repository } : {}, ...upstreamVersion ? { upstreamVersion } : {} };
     }));
   }
   /** 返回当前加载版本、检查状态及最后一次安装结果，不暴露本机路径。 */
@@ -5465,9 +5474,9 @@ var StudioUpdates = class {
       const installed = (await this.manager.listBundles()).find((bundle) => bundle.name === running.packageName);
       if (installed && !installed.error && installed.version === operation.to) await this.phase("complete");
     }
-    return { hostVersion: this.hostVersion, ...this.recordFailure ? { issue: "record" } : {}, studios: packages.map((pkg) => ({
+    return { hostVersion: this.hostVersion, ...this.recordFailure ? { issue: "record" } : {}, studios: packages.map(({ metadataIssue, ...pkg }) => ({
       ...pkg,
-      ...this.checks.get(pkg.id) ?? { state: pkg.repository ? "idle" : "unconfigured" },
+      ...metadataIssue ? { state: "failed", error: "metadata" } : this.checks.get(pkg.id) ?? { state: pkg.repository ? "idle" : "unconfigured" },
       ...this.operation?.studio === pkg.id ? { operation: this.operation } : {}
     })), busy: !!this.installing };
   }
@@ -5527,6 +5536,10 @@ var StudioUpdates = class {
     const pkg = (await this.packages()).find((pkg2) => pkg2.id === id);
     if (!pkg) throw new UpdateFailure("disabled");
     this.candidates.delete(id);
+    if (pkg.metadataIssue) {
+      this.checks.set(id, { state: "failed", checkedAt: (/* @__PURE__ */ new Date()).toISOString(), error: "metadata" });
+      return;
+    }
     if (!pkg.repository) {
       this.checks.set(id, { state: "unconfigured" });
       return;
@@ -5603,6 +5616,7 @@ var StudioUpdates = class {
   async prepareInstall(id, version) {
     const pkg = (await this.packages()).find((pkg2) => pkg2.id === id);
     const candidate = this.candidates.get(id);
+    if (pkg?.metadataIssue) throw new UpdateFailure("metadata");
     if (!pkg || !candidate || candidate.version !== version || !import_semver.default.gt(version, pkg.version)) throw new UpdateFailure("recheck");
     this.operation = { id: randomUUID(), studio: id, from: pkg.version, to: version, phase: "downloading" };
     await this.save();
@@ -6049,12 +6063,12 @@ async function handleStudioImport(req, res, pluginManager) {
   if (!LOCAL_STUDIO.test(path) && !GITHUB_STUDIO.test(path)) return send(400, { error: "\u8BF7\u586B\u5199 GitHub \u4ED3\u5E93\u5730\u5740\u6216\u672C\u673A\u7EDD\u5BF9\u8DEF\u5F84" });
   if (!pluginManager) return send(503, { error: "\u5F53\u524D dsh \u6CA1\u6709\u53EF\u7528\u7684\u63D2\u4EF6\u7BA1\u7406\u5668" });
   const result = await pluginManager.installBundle(path, { enabled: true });
-  const failed = result.application === "failed" || result.application === "cancelled";
-  send(failed ? 422 : 200, {
+  const failed2 = result.application === "failed" || result.application === "cancelled";
+  send(failed2 ? 422 : 200, {
     application: result.application,
     bundle: result.bundle,
     version: result.version,
-    ...failed ? { error: result.error?.diagnostic ?? result.error?.code ?? (result.application === "cancelled" ? "\u5B89\u88C5\u5DF2\u53D6\u6D88" : "\u5B89\u88C5\u5931\u8D25") } : {}
+    ...failed2 ? { error: result.error?.diagnostic ?? result.error?.code ?? (result.application === "cancelled" ? "\u5B89\u88C5\u5DF2\u53D6\u6D88" : "\u5B89\u88C5\u5931\u8D25") } : {}
   });
 }
 function installStudioControl(ctx, registry, pluginManager) {
@@ -7240,10 +7254,12 @@ var StudioRemovalFailure = class extends Error {
 var STUDIO_PACKAGE = /^dsh-studio-[a-z0-9-]+$/;
 var PROTECTED = /* @__PURE__ */ new Set(["dsh-studio-library", "dsh-studio-projects"]);
 var RUNNING = /* @__PURE__ */ new Set(["stop-profile", "bundle-in-use"]);
+var failed = (application) => ["failed", "cancelled", "overridden"].includes(application);
 var reasons = {
   "not-removable": "\u8FD9\u4E2A\u5DE5\u4F5C\u5BA4\u7531 DSH \u5B89\u88C5\u5305\u6216\u5176\u4ED6\u63D2\u4EF6\u63D0\u4F9B\uFF0C\u4E0D\u80FD\u5728\u8FD9\u91CC\u5378\u8F7D",
   "unknown-plugin": "\u63D2\u4EF6\u7BA1\u7406\u5668\u91CC\u627E\u4E0D\u5230\u8FD9\u4E2A\u5DE5\u4F5C\u5BA4",
-  "operation-error": "\u63D2\u4EF6\u7BA1\u7406\u5668\u6267\u884C\u5378\u8F7D\u65F6\u51FA\u9519"
+  "operation-error": "\u63D2\u4EF6\u7BA1\u7406\u5668\u6267\u884C\u5378\u8F7D\u65F6\u51FA\u9519",
+  "overridden": "\u5DE5\u4F5C\u5BA4\u4ECD\u88AB\u5BBF\u4E3B\u914D\u7F6E\u542F\u7528\uFF0C\u8BF7\u5148\u5728\u63D2\u4EF6\u8BBE\u7F6E\u4E2D\u53D6\u6D88\u5F3A\u5236\u542F\u7528\u540E\u91CD\u8BD5"
 };
 function describe(error, fallback) {
   const base = error?.code && reasons[error.code] || fallback;
@@ -7316,7 +7332,7 @@ var StudioRemovals = class {
       if (!bundle || bundle.enabled) continue;
       try {
         const result = await this.manager.removeBundle(item.packageName);
-        if (result.application === "failed" || result.application === "cancelled") remaining.push(item);
+        if (failed(result.application)) remaining.push(item);
       } catch {
         remaining.push(item);
       }
@@ -7340,8 +7356,11 @@ var StudioRemovals = class {
     let packageName;
     try {
       packageName = JSON.parse(await readFile8(join6(dirname5(resolve9(page.root)), "package.json"), "utf8"))?.name;
-    } catch {
-      packageName = void 0;
+    } catch (error) {
+      const expected = "dsh-studio-" + id;
+      const bundle = (await this.manager.listBundles()).find((item) => item.name === expected && item.installed);
+      if (!bundle) throw new StudioRemovalFailure("metadata", "\u5DE5\u4F5C\u5BA4\u5B89\u88C5\u4FE1\u606F\u7F3A\u5931\uFF0C\u65E0\u6CD5\u786E\u8BA4\u5378\u8F7D\u76EE\u6807\uFF0C\u8BF7\u5728\u63D2\u4EF6\u7BA1\u7406\u5668\u4E2D\u4FEE\u590D\u5B89\u88C5\u540E\u91CD\u8BD5");
+      packageName = bundle.name;
     }
     if (typeof packageName !== "string" || !STUDIO_PACKAGE.test(packageName) || PROTECTED.has(packageName)) throw new StudioRemovalFailure("protected", "\u8FD9\u4E2A\u5DE5\u4F5C\u5BA4\u4E0D\u80FD\u5728\u63A7\u5236\u53F0\u5378\u8F7D");
     if (this.busy.has(id)) throw new StudioRemovalFailure("busy", "\u8FD9\u4E2A\u5DE5\u4F5C\u5BA4\u6B63\u5728\u5378\u8F7D\uFF0C\u8BF7\u7A0D\u5019");
@@ -7350,17 +7369,19 @@ var StudioRemovals = class {
       await this.stopService(id).catch(() => {
       });
       const removed = await this.manager.removeBundle(packageName);
-      if (removed.application !== "failed" && removed.application !== "cancelled") {
+      if (!failed(removed.application)) {
         this.pending = this.pending.filter((item) => item.packageName !== packageName);
         await this.save().catch(() => {
         });
+        this.registry.unregister(id);
         return { id, packageName, state: removed.application === "restart-required" ? "restart-required" : "removed" };
       }
-      if (!removed.error?.code || !RUNNING.has(removed.error.code)) throw new StudioRemovalFailure(removed.error?.code ?? "failed", describe(removed.error, "\u5378\u8F7D\u5931\u8D25"));
+      if (!removed.error?.code || !RUNNING.has(removed.error.code)) throw new StudioRemovalFailure(removed.error?.code ?? removed.application, describe(removed.error ?? { code: removed.application }, "\u5378\u8F7D\u5931\u8D25"));
       const disabled = await this.manager.setBundleEnabled(packageName, false);
-      if (disabled.application === "failed" || disabled.application === "cancelled") throw new StudioRemovalFailure(disabled.error?.code ?? "failed", describe(disabled.error, "\u505C\u7528\u5DE5\u4F5C\u5BA4\u5931\u8D25"));
+      if (failed(disabled.application)) throw new StudioRemovalFailure(disabled.error?.code ?? disabled.application, describe(disabled.error ?? { code: disabled.application }, "\u505C\u7528\u5DE5\u4F5C\u5BA4\u5931\u8D25"));
       this.pending = [...this.pending.filter((item) => item.packageName !== packageName), { id, packageName, requestedAt: (/* @__PURE__ */ new Date()).toISOString() }];
       await this.save();
+      this.registry.unregister(id);
       return { id, packageName, state: "pending-restart" };
     } finally {
       this.busy.delete(id);

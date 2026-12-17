@@ -22,7 +22,7 @@ import { DEFAULT_BG_SVG, b64ToBlob } from './defaultBg'
 import { WAVE_BG_B64 } from './waveBg'
 import { AddStudioDialog, type StudioImportOutcome } from './AddStudioDialog'
 import { ConsoleStudiosDialog } from './ConsoleStudiosDialog'
-import { refreshStudioInfo } from './studioInfo'
+import { refreshStudioInfo, useStudioInfo, studioCardAvailable } from './studioInfo'
 import { buildStudioDraftPrompt, buildStudioEditPrompt, draftStamp, studioFeatureName, watchFirstUserMessage } from './studioDraft'
 
 /**
@@ -1922,9 +1922,10 @@ function WorktableSection(props: any) {
   // 手动：持久化 order（过滤已卸载 id）→ 新注册 id 与布局 id 追加尾部；
   // 最近：有 lastUsed 的按时间降序在前，其余按手动序在后。
   const layoutIds = useMemo(() => projects.layouts.map((l) => l.id), [projects.layouts])
+  const studioAvailability = useStudioInfo()
   const aliveRegisteredIds = useMemo(
-    () => registeredIds.filter((id) => !projects.removed.includes(id)),
-    [registeredIds, projects.removed],
+    () => registeredIds.filter((id) => !projects.removed.includes(id) && studioCardAvailable(id, studioAvailability)),
+    [registeredIds, projects.removed, studioAvailability.catalogIds, studioAvailability.removed],
   )
   projectsRef.current = { projects, metas, aliveRegisteredIds }
   widgetProjectOf = (id) => ({
@@ -1953,7 +1954,7 @@ function WorktableSection(props: any) {
     wide,
     managing: viewOptionsOpen,
     order: effectiveOrder,
-    hidden: [...projects.hidden, ...projects.removed],
+    hidden: [...projects.hidden, ...projects.removed, ...registeredIds.filter(id => !studioCardAvailable(id, studioAvailability))],
     nameOverrides: projects.nameOverrides,
     iconOverrides: projects.iconOverrides,
     reportMeta,
@@ -2134,7 +2135,7 @@ function WorktableSection(props: any) {
       // 子座位把所有卡片包在一个无类容器里：直接取卡片按钮（DOM 序 = 注册序），排除自渲染的布局卡
       const cards = Array.from(box.querySelectorAll<HTMLElement>('button:not(.dsh-wt_layout)'))
       cards.forEach((el, i) => {
-        const id = aliveRegisteredIds[i]
+        const id = el.getAttribute('data-worktable-project') ?? aliveRegisteredIds[i]
         if (id) {
           el.setAttribute('data-wt-id', id)
           // 入驻卡自带箭头（文本 ›）：加统一对齐类，视觉居中（字面框偏下补偿 1px）

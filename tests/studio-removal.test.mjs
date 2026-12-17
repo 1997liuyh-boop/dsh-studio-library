@@ -39,7 +39,7 @@ async function setup(t, { running = [] } = {}) {
       return { application: 'restart-required', stage: 'enable', target: name, changed: true }
     },
   }
-  const registry = { entries: () => pages }
+  const registry = { entries: () => pages, unregister(id) { const index = pages.findIndex(page => page.id === id); if (index >= 0) pages.splice(index, 1) } }
   const stopped = []
   const updates = join(dir, 'updates')
   const create = () => new StudioRemovals(registry, manager, updates, async id => { stopped.push(id); state.calls.push('stop:' + id) })
@@ -54,7 +54,7 @@ async function setup(t, { running = [] } = {}) {
 }
 
 test('没有在运行的工作室直接移除；先停它的本机服务，再交给插件管理器', async (t) => {
-  const { state, stopped, add, create } = await setup(t)
+  const { state, stopped, pages, add, create } = await setup(t)
   await add('media')
   const removals = create()
   const outcome = await removals.remove('media')
@@ -62,6 +62,7 @@ test('没有在运行的工作室直接移除；先停它的本机服务，再�
   assert.deepEqual(state.calls, ['stop:media', 'remove:dsh-studio-media'])
   assert.deepEqual(stopped, ['media'])
   assert.deepEqual(await removals.pendingIds(), [])
+  assert.equal(pages.some(page => page.id === 'media'), false)
 })
 
 test('正在运行的工作室：先停用并记为待卸载，重启后自动完成移除', async (t) => {
@@ -133,4 +134,30 @@ test('没有插件管理器时拒绝卸载；待卸载记录损坏时按没有�
   await writeFile(join(updates, 'removals.json'), JSON.stringify([{ id: 'library', packageName: 'dsh-studio-library' }, { id: 'x', packageName: '../evil' }, { id: 'media', packageName: 'dsh-studio-media' }]))
   const filtered = new StudioRemovals({ entries: () => [] }, undefined, updates)
   assert.deepEqual(await filtered.pendingIds(), ['media'])
+})
+
+test('更新中断后缺少包清单仍可卸载：只接受插件管理器确认的对应工作室', async (t) => {
+  const { pages, state, add, create } = await setup(t)
+  await add('design')
+  await rm(join(pages[0].root, '..', 'package.json'))
+  const outcome = await create().remove('design')
+  assert.equal(outcome.packageName, 'dsh-studio-design')
+  assert.deepEqual(state.calls, ['stop:design', 'remove:dsh-studio-design'])
+  assert.equal(pages.length, 0)
+  pages.push({ id: 'missing', root: join('missing', 'static') })
+  await assert.rejects(create().remove('missing'), error => error.code === 'metadata')
+})
+
+test('宿主覆盖了停用结果时报告失败，不把仍启用的工作室记为待卸载', async (t) => {
+  const { dir, updates, pages, state, add } = await setup(t)
+  await add('engineering')
+  const { StudioRemovals } = await import(pathToFileURL(join(dir, 'studioRemoval.mjs')).href)
+  const manager = {
+    listBundles: async () => [...state.bundles].map(([name, value]) => ({ name, ...value })),
+    removeBundle: async () => ({ application: 'failed', error: { code: 'stop-profile' } }),
+    setBundleEnabled: async () => ({ application: 'overridden' }),
+  }
+  const removals = new StudioRemovals({ entries: () => pages, unregister() { throw new Error('仍启用的工作室不能移出列表') } }, manager, updates)
+  await assert.rejects(removals.remove('engineering'), error => error.code === 'overridden')
+  assert.deepEqual(await removals.pendingIds(), [])
 })

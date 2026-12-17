@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { createPortal } from 'react-dom'
 import type { WorktableKey } from './locales'
 import { fetchStudioServices, startStudioServices, type StudioServiceState } from './studioServices'
-import { checkStudios, dueForCheck } from './studioInfo'
+import { checkStudios, dueForCheck, markStudioRemoved } from './studioInfo'
 import { fetchDuplicateReport, type DuplicateReport } from './pluginDuplicates'
 import { glassSurface, readConsoleScheme, useHostScheme } from './hostScheme'
 
@@ -68,7 +68,7 @@ async function loadCatalog(signal: AbortSignal): Promise<InfoTable> {
       source: row.source === 'github' ? 'github' : 'local',
       address: typeof row.address === 'string' ? row.address : undefined,
       // 上次点了卸载、还在等重启的工作室：重新打开弹窗时继续显示这个状态
-      ...(row.pendingRemoval === true ? { removal: 'pending-restart' as const } : {}),
+      removal: row.pendingRemoval === true ? 'pending-restart' : undefined,
     }
   }
   return table
@@ -170,6 +170,7 @@ export function ConsoleStudiosDialog({ open, t, studios, onClose, onReorder, onE
   /** 正在卸载的工作室标识 */
   const [removing, setRemoving] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState('')
+  const [removalNotice, setRemovalNotice] = useState('')
   const [dragId, setDragId] = useState<string | null>(null)
   /** 子插件重复安装的清理报告（运行时启动时已自动清理） */
   const [duplicates, setDuplicates] = useState<DuplicateReport | null>(null)
@@ -218,6 +219,7 @@ export function ConsoleStudiosDialog({ open, t, studios, onClose, onReorder, onE
     const { signal } = controller
     checkSignal.current = signal
     setLoadError(false)
+    setRemovalNotice('')
     loadCatalog(signal).then(table => setInfo(current => merge(current, table))).catch(() => { if (!signal.aborted) setLoadError(true) })
     void checkUpdates(signal)
     return () => { controller.abort(); setChecking([]) }
@@ -301,10 +303,13 @@ export function ConsoleStudiosDialog({ open, t, studios, onClose, onReorder, onE
       let data: any = null
       try { data = await response.json() } catch {}
       // 服务端还是没有卸载接口的旧版本：页面已经换成新版，但 DSH 没有完整重启（或工作室库升级没有完成）
-      if (response.status === 404 || (response.status === 400 && data?.error === '客户端标识无效')) throw new Error(t('consoleList.uninstallStale'))
+      if ((response.status === 404 && data?.code !== 'unknown') || (response.status === 400 && data?.error === '客户端标识无效')) throw new Error(t('consoleList.uninstallStale'))
       if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'HTTP ' + response.status)
-      const removal = data?.state === 'pending-restart' || data?.state === 'restart-required' ? data.state : 'removed'
+      const removal = data?.state
+      if (!['removed', 'pending-restart', 'restart-required'].includes(removal)) throw new Error(t('consoleList.uninstallInvalid'))
       setInfo(current => merge(current, { [id]: { removal, hasUpdate: false } }))
+      setRemovalNotice(t('consoleList.uninstallResult', { name: order.find(item => item.studioId === id)?.name ?? id, state: removalText(removal) }))
+      markStudioRemoved(id)
     } catch (error) {
       setRemoveError(t('consoleList.uninstallFail', { reason: error instanceof Error ? error.message : String(error) }))
     } finally { setRemoving(null) }
@@ -353,6 +358,7 @@ export function ConsoleStudiosDialog({ open, t, studios, onClose, onReorder, onE
     return done ? <span data-upgrade-phase={entry?.phase} className="studio:shrink-0 studio:text-xs studio:text-(--dsw-alias-label-secondary)">{done}</span> : null
   }
   const library = info[LIBRARY_ID]
+  const visibleOrder = order.filter(item => info[item.studioId]?.removal !== 'removed' && info[item.studioId]?.removal !== 'restart-required')
 
   const commit = (next: ConsoleStudioItem[]) => {
     const ids = next.map(item => item.id)
@@ -476,13 +482,14 @@ export function ConsoleStudiosDialog({ open, t, studios, onClose, onReorder, onE
       {startError && <p role="alert" className="studio:mb-3 studio:mt-0 studio:break-words studio:text-sm studio:text-red-500">{startError}</p>}
       {editError && <p role="alert" className="studio:mb-3 studio:mt-0 studio:break-words studio:text-sm studio:text-red-500">{editError}</p>}
       {removeError && <p role="alert" className="studio:mb-3 studio:mt-0 studio:break-words studio:text-sm studio:text-red-500">{removeError}</p>}
+      {removalNotice && <p role="status" className="studio:mb-3 studio:mt-0 studio:break-words studio:text-sm studio:text-(--dsw-alias-label-secondary)">{removalNotice}</p>}
       {loadError && <p role="alert" className="studio:mb-3 studio:mt-0 studio:text-sm studio:text-red-500">{t('consoleList.versionFail')}</p>}
-      {order.length === 0
+      {visibleOrder.length === 0
         ? <div data-console-empty className="studio:flex studio:justify-center studio:py-4">
             <img src={CONSOLE_EMPTY_IMAGE} alt={t('consoleList.emptyAlt')} loading="lazy" className="studio:block studio:max-h-48 studio:max-w-full studio:rounded-(--dsw-radius-md)" />
           </div>
         : <ul ref={listRef} aria-label={t('consoleList.title')} className="studio:m-0 studio:flex studio:list-none studio:flex-col studio:gap-3 studio:p-0 studio:pt-1">
-          {order.map(item => {
+          {visibleOrder.map(item => {
             const row = info[item.studioId]
             const service = services[item.studioId]
             const serviceStarting = !!service && (service.starting || startBusy === item.studioId || (startBusy === '*' && !service.ready && service.startable))

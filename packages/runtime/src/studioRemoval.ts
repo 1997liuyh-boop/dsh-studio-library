@@ -25,11 +25,13 @@ const STUDIO_PACKAGE = /^dsh-studio-[a-z0-9-]+$/
 const PROTECTED = new Set(['dsh-studio-library', 'dsh-studio-projects'])
 /** 正在运行、无法当场移除的两种情况：profile 没有热重载，或工作室的插件仍被占用。 */
 const RUNNING = new Set(['stop-profile', 'bundle-in-use'])
+const failed = (application: string) => ['failed', 'cancelled', 'overridden'].includes(application)
 
 const reasons: Record<string, string> = {
   'not-removable': '这个工作室由 DSH 安装包或其他插件提供，不能在这里卸载',
   'unknown-plugin': '插件管理器里找不到这个工作室',
   'operation-error': '插件管理器执行卸载时出错',
+  'overridden': '工作室仍被宿主配置启用，请先在插件设置中取消强制启用后重试',
 }
 
 /** 把插件管理器的失败转成一句话；带诊断信息时附上。 */
@@ -99,7 +101,7 @@ export class StudioRemovals {
       if (!bundle || bundle.enabled) continue
       try {
         const result = await this.manager.removeBundle(item.packageName)
-        if (result.application === 'failed' || result.application === 'cancelled') remaining.push(item)
+        if (failed(result.application)) remaining.push(item)
       } catch { remaining.push(item) }
     }
     if (remaining.length !== this.pending.length) { this.pending = remaining; await this.save().catch(() => { /* 记录写不下去时下次启动再核对一遍 */ }) }
@@ -116,7 +118,14 @@ export class StudioRemovals {
     const page = this.registry.entries().find(entry => entry.id === id)
     if (!page) throw new StudioRemovalFailure('unknown', '没有找到这个工作室，可能已经卸载')
     let packageName: unknown
-    try { packageName = JSON.parse(await readFile(join(dirname(resolve(page.root)), 'package.json'), 'utf8'))?.name } catch { packageName = undefined }
+    try { packageName = JSON.parse(await readFile(join(dirname(resolve(page.root)), 'package.json'), 'utf8'))?.name }
+    catch (error) {
+      // 更新中断可能已移走清单；只有宿主确认已安装的同名工作室才允许继续卸载。
+      const expected = 'dsh-studio-' + id
+      const bundle = (await this.manager.listBundles()).find(item => item.name === expected && item.installed)
+      if (!bundle) throw new StudioRemovalFailure('metadata', '工作室安装信息缺失，无法确认卸载目标，请在插件管理器中修复安装后重试')
+      packageName = bundle.name
+    }
     if (typeof packageName !== 'string' || !STUDIO_PACKAGE.test(packageName) || PROTECTED.has(packageName)) throw new StudioRemovalFailure('protected', '这个工作室不能在控制台卸载')
     if (this.busy.has(id)) throw new StudioRemovalFailure('busy', '这个工作室正在卸载，请稍候')
     this.busy.add(id)
@@ -124,17 +133,19 @@ export class StudioRemovals {
       // 先停本机服务：随包服务从独立副本运行，工作室卸载后没人再管它
       await this.stopService(id).catch(() => { /* 服务停不下来不妨碍卸载插件本身 */ })
       const removed = await this.manager.removeBundle(packageName)
-      if (removed.application !== 'failed' && removed.application !== 'cancelled') {
+      if (!failed(removed.application)) {
         this.pending = this.pending.filter(item => item.packageName !== packageName)
         await this.save().catch(() => {})
+        this.registry.unregister(id)
         return { id, packageName, state: removed.application === 'restart-required' ? 'restart-required' : 'removed' }
       }
-      if (!removed.error?.code || !RUNNING.has(removed.error.code)) throw new StudioRemovalFailure(removed.error?.code ?? 'failed', describe(removed.error, '卸载失败'))
+      if (!removed.error?.code || !RUNNING.has(removed.error.code)) throw new StudioRemovalFailure(removed.error?.code ?? removed.application, describe(removed.error ?? { code: removed.application }, '卸载失败'))
       // 正在运行的工作室不能当场移除：先停用，下次启动时它不再加载，再由 resume 完成移除
       const disabled = await this.manager.setBundleEnabled(packageName, false)
-      if (disabled.application === 'failed' || disabled.application === 'cancelled') throw new StudioRemovalFailure(disabled.error?.code ?? 'failed', describe(disabled.error, '停用工作室失败'))
+      if (failed(disabled.application)) throw new StudioRemovalFailure(disabled.error?.code ?? disabled.application, describe(disabled.error ?? { code: disabled.application }, '停用工作室失败'))
       this.pending = [...this.pending.filter(item => item.packageName !== packageName), { id, packageName, requestedAt: new Date().toISOString() }]
       await this.save()
+      this.registry.unregister(id)
       return { id, packageName, state: 'pending-restart' }
     } finally { this.busy.delete(id) }
   }

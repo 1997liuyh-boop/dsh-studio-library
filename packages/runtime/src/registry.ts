@@ -68,6 +68,12 @@ export class StudioProjects {
   /** 供共享宿主服务读取已登记插件，路径不会发送给客户端。 */
   entries(): readonly StudioPage[] { return [...this.pages.values()] }
 
+  /** 卸载成功或已停用后撤销页面；旧插件的 disposer 不影响后续重新安装的页面。 */
+  unregister(id: string): void {
+    const page = this.pages.get(id)
+    if (page && this.pages.delete(id)) this.notify('unregister', page)
+  }
+
   has(id: string): boolean { return this.pages.has(id) }
 
   /** 目录项供输入框候选与控制桥读取；快捷任务只保留声明字段，text 原样透出。 */

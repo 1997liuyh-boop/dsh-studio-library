@@ -18,7 +18,7 @@ interface Options { timeoutMs: number; downloadTimeoutMs: number; maxPackageByte
 type State = 'idle' | 'available' | 'latest' | 'unpublished' | 'incompatible' | 'unconfigured' | 'failed'
 type Phase = 'downloading' | 'verifying' | 'installing' | 'complete' | 'restart-required' | 'failed' | 'unknown'
 interface Operation { id: string; studio: string; from: string; to: string; phase: Phase; error?: string }
-interface PackageInfo { id: string; name: string; packageName: string; version: string; repository?: string; upstreamVersion?: string }
+interface PackageInfo { id: string; name: string; packageName: string; version: string; repository?: string; upstreamVersion?: string; metadataIssue?: boolean }
 interface Candidate { version: string; url: string; sha256: string; file: string; dsh: string; dshVersions: string[] }
 interface Check { state: State; checkedAt?: string; latest?: string; error?: string }
 interface Release { assets: { name: string; url: string }[] }
@@ -163,15 +163,20 @@ export class StudioUpdates {
 
   private async studioPackages(): Promise<PackageInfo[]> {
     return Promise.all(this.registry.entries().map(async page => {
-      const base = dirname(resolve(page.root))
-      const pkg = object(JSON.parse(await readFile(join(base, 'package.json'), 'utf8')))
-      if (typeof pkg.name !== 'string' || !/^dsh-studio-[a-z0-9-]+$/.test(pkg.name) || typeof pkg.version !== 'string' || !semver.valid(pkg.version)) throw new UpdateFailure('metadata')
-      const repositoryUrl = typeof pkg.repository === 'string' ? pkg.repository : object(pkg.repository).url
-      const repository = this.options.repositories[pkg.name] ?? (typeof repositoryUrl === 'string' ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repositoryUrl)?.[1] : undefined)
-      let upstreamVersion: string | undefined
-      try { const upstream = object(JSON.parse(await readFile(join(base, 'UPSTREAM.json'), 'utf8'))); if (typeof upstream.version === 'string') upstreamVersion = upstream.version }
-      catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw new UpdateFailure('metadata') }
-      return { id: page.id, name: page.name ?? page.id, packageName: pkg.name, version: pkg.version, ...(repository ? { repository } : {}), ...(upstreamVersion ? { upstreamVersion } : {}) }
+      try {
+        const base = dirname(resolve(page.root))
+        const pkg = object(JSON.parse(await readFile(join(base, 'package.json'), 'utf8')))
+        if (typeof pkg.name !== 'string' || !/^dsh-studio-[a-z0-9-]+$/.test(pkg.name) || typeof pkg.version !== 'string' || !semver.valid(pkg.version)) throw new UpdateFailure('metadata')
+        const repositoryUrl = typeof pkg.repository === 'string' ? pkg.repository : object(pkg.repository).url
+        const repository = this.options.repositories[pkg.name] ?? (typeof repositoryUrl === 'string' ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(repositoryUrl)?.[1] : undefined)
+        let upstreamVersion: string | undefined
+        try { const upstream = object(JSON.parse(await readFile(join(base, 'UPSTREAM.json'), 'utf8'))); if (typeof upstream.version === 'string') upstreamVersion = upstream.version }
+        catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw new UpdateFailure('metadata') }
+        return { id: page.id, name: page.name ?? page.id, packageName: pkg.name, version: pkg.version, ...(repository ? { repository } : {}), ...(upstreamVersion ? { upstreamVersion } : {}) }
+      } catch (error) {
+        // 单个安装损坏只影响这一行；空版本表示无法确认，不能用于安装比较。
+        return { id: page.id, name: page.name ?? page.id, packageName: 'dsh-studio-' + page.id, version: '', metadataIssue: true }
+      }
     }))
   }
 
@@ -185,7 +190,7 @@ export class StudioUpdates {
       const installed = (await this.manager.listBundles()).find(bundle => bundle.name === running.packageName)
       if (installed && !installed.error && installed.version === operation.to) await this.phase('complete')
     }
-    return { hostVersion: this.hostVersion, ...(this.recordFailure ? { issue: 'record' } : {}), studios: packages.map(pkg => ({ ...pkg, ...(this.checks.get(pkg.id) ?? { state: pkg.repository ? 'idle' : 'unconfigured' }),
+    return { hostVersion: this.hostVersion, ...(this.recordFailure ? { issue: 'record' } : {}), studios: packages.map(({ metadataIssue, ...pkg }) => ({ ...pkg, ...(metadataIssue ? { state: 'failed' as const, error: 'metadata' } : this.checks.get(pkg.id) ?? { state: pkg.repository ? 'idle' as const : 'unconfigured' as const }),
       ...(this.operation?.studio === pkg.id ? { operation: this.operation } : {}) })), busy: !!this.installing }
   }
 
@@ -236,6 +241,7 @@ export class StudioUpdates {
     const pkg = (await this.packages()).find(pkg => pkg.id === id)
     if (!pkg) throw new UpdateFailure('disabled')
     this.candidates.delete(id)
+    if (pkg.metadataIssue) { this.checks.set(id, { state: 'failed', checkedAt: new Date().toISOString(), error: 'metadata' }); return }
     if (!pkg.repository) { this.checks.set(id, { state: 'unconfigured' }); return }
     const checkedAt = new Date().toISOString()
     try {
@@ -307,6 +313,7 @@ export class StudioUpdates {
   private async prepareInstall(id: string, version: string): Promise<void> {
     const pkg = (await this.packages()).find(pkg => pkg.id === id)
     const candidate = this.candidates.get(id)
+    if (pkg?.metadataIssue) throw new UpdateFailure('metadata')
     if (!pkg || !candidate || candidate.version !== version || !semver.gt(version, pkg.version)) throw new UpdateFailure('recheck')
     this.operation = { id: randomUUID(), studio: id, from: pkg.version, to: version, phase: 'downloading' }
     await this.save()

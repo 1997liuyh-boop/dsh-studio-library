@@ -61,10 +61,14 @@ Windows 开发入口在 profile 的 `dsh-studio-projects.config.autoStartService
 - 工作室的数据目录（数据库、素材、设置）不在安装目录里，不会被删除。工作室库自身与共享运行时没有卸载入口。
 - 失败原因（由 DSH 安装包提供而不能卸载、插件管理器执行出错等）显示在弹窗里，该行恢复可操作。
 
+更新中断导致 `package.json` 缺失时，运行时只允许卸载宿主插件管理器确认已安装、且包名与工作室标识对应的子工作室，不再将清单缺失误报为禁止卸载。卸载或停用成功后立即撤销页面登记，控制台与侧栏移除旧卡片；等待重启完成的卸载仍保留待办记录。宿主覆盖停用配置时明确报告失败，保留工作室入口。
+
 ## 版本与更新
 
 在工作室公共工具栏选择“版本与更新”，查看已登记工作室的插件版本，检查各自 GitHub 正式发布，并通过 dsh 插件管理器安装适配包。发布页必须同时提供安装包与 schemaVersion 1 的 manifest.json；每个 artifacts 条目包含 name、version、file、sha256、dsh 和可选 dshVersions。检查只接受插件 package.json 的 GitHub repository，不使用原应用安装器。发布列表按时间倒序读取，读到已安装版本的清单就停，不再下载更早的发布。尚未发布、网络失败和不兼容分别显示；检查结果保留在内存里，控制台在重新打开时对失败超过一分钟或结果超过十五分钟的工作室重新检查，也可以点「检查更新」全部重查；安装前核对摘要及包内名称和版本。
 
 更新记录及安装包保存在 DSH_HOME/studio/updates；安装不清空账号、历史、配置或媒体。关闭面板不会中断安装，提示需要重启时完整退出并重新打开 dsh。中断后无法确认的结果显示为未知，重启后核对插件版本。profile 的 updates 支持 timeoutMs、downloadTimeoutMs、maxPackageBytes、directory，分别控制检查超时、下载超时、安装包大小上限及绝对更新目录。
+
+单个工作室清单缺失或损坏只令该工作室显示安装信息错误，其余工作室仍能查看和检查更新；无法确认版本的工作室不能进入升级流程，应先修复安装或卸载后重新导入。
 
 旧安装包缺少 repository 时，可在 profile 的 `updates.repositories` 按插件包名配置 `owner/repository`，例如 `dsh-studio-media: 1997liuyh-boop/dsh-studio-media`；此配置优先于安装包声明。它只选择受控的插件发布仓库，不接受下载 URL。损坏的更新记录只暂停升级，工作室其他功能仍可使用。

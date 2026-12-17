@@ -303,7 +303,36 @@ test('卸载子工作室：先在行内确认，可取消；确认后按服务�
   // 没在运行的工作室直接卸载
   await click(dom, row('travel').querySelector('[data-uninstall="travel"]'))
   await click(dom, row('travel').querySelector('[data-uninstall-yes]'))
-  assert.equal(row('travel').querySelector('[data-removal="removed"]').textContent, '已卸载')
+  assert.equal(row('travel'), null)
+  assert.equal(dialog.querySelector('[role="status"]').textContent, '旅行：已卸载')
+})
+
+test('卸载接口没有确认状态时保留行并显示错误', async (t) => {
+  const studios = [{ id: 'studio-design', studioId: 'design', name: '设计' }]
+  const { dom, dialog } = await render(t, studios, { studios: [] })
+  answerUninstall([], async () => ({ ok: true, json: async () => ({}) }))
+  await click(dom, dialog.querySelector('[data-uninstall="design"]'))
+  await click(dom, dialog.querySelector('[data-uninstall-yes="design"]'))
+  assert.ok(dialog.querySelector('[data-console-studio="studio-design"] [data-uninstall]'))
+  assert.match(dialog.querySelector('[role="alert"]').textContent, /宿主未确认卸载结果/)
+})
+
+test('共享列表按宿主目录与卸载结果隐藏工作室，旧目录请求不会恢复刚卸载的卡片', async () => {
+  let finishCatalog
+  let deferred = true
+  const catalog = { studios: [{ id: 'engineering' }] }
+  const store = load('studioInfo.ts', { fetch: async url => ({ ok: true, json: async () => url.endsWith('/studios') ? deferred ? await new Promise(done => { finishCatalog = done }) : catalog : { studios: [] } }) })
+  const refresh = store.refreshStudioInfo()
+  await flush()
+  store.markStudioRemoved('engineering')
+  finishCatalog(catalog)
+  await refresh
+  assert.equal(store.studioCardAvailable('studio-engineering', store.getStudioInfo()), false)
+  assert.equal(store.studioCardAvailable('custom-project', store.getStudioInfo()), true)
+  deferred = false
+  await store.refreshStudioInfo()
+  assert.equal(store.studioCardAvailable('studio-engineering', store.getStudioInfo()), true, '重新登记后可以再次显示')
+  assert.equal(store.studioCardAvailable('studio-design', store.getStudioInfo()), false)
 })
 
 test('卸载失败时留在弹窗里显示原因，该行恢复可操作；工作室库自身没有卸载入口', async (t) => {

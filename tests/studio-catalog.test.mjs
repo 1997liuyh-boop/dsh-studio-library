@@ -59,3 +59,20 @@ test('通过链接安装到 node_modules 的本机工作室显示真实目录', 
   assert.equal(row.source, 'local')
   assert.match(row.address, /linked-studio$/)
 })
+
+test('卸载撤销登记并通知监听器，旧插件的清理不会移除重新安装的页面', async (t) => {
+  const { dir } = await load(t)
+  const outfile = join(dir, 'registry.mjs')
+  await build({ entryPoints: [new URL('../packages/runtime/src/registry.ts', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')], outfile, bundle: true, platform: 'node', format: 'esm' })
+  const { StudioProjects } = await import(pathToFileURL(outfile).href)
+  const registry = new StudioProjects()
+  const events = []
+  registry.watch((event, page) => events.push(event + ':' + page.id))
+  const releaseOld = registry.register({ id: 'engineering', root: join(dir, 'old', 'static') })
+  registry.unregister('engineering')
+  assert.equal(registry.has('engineering'), false)
+  registry.register({ id: 'engineering', root: join(dir, 'new', 'static') })
+  releaseOld()
+  assert.equal(registry.entries()[0].root, join(dir, 'new', 'static'))
+  assert.deepEqual(events, ['register:engineering', 'unregister:engineering', 'register:engineering'])
+})

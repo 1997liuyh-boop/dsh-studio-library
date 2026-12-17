@@ -247,7 +247,7 @@ test('控制台服务面板：短剧带应用目录时可启动，旧版短剧�
   await assert.rejects(runtime.apply(fakeHost().ctx, { ...base, bunPath: 'bun.exe' }), /bunPath 必须是绝对路径/)
 })
 
-test('卸载路由：校验来源与参数，把结果与失败原因原样交给页面；待卸载的工作室在列表里带标记', async (t) => {
+test('卸载路由：校验来源与参数，停用成功后立即从目录和新请求中移除工作室', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'service-wiring-uninstall-'))
   const saved = process.env.DSH_STUDIO_SKIP_APPS
   t.after(async () => {
@@ -283,7 +283,11 @@ test('卸载路由：校验来源与参数，把结果与失败原因原样交�
   assert.deepEqual(removed.body, { id: 'travel', packageName: 'dsh-studio-travel', state: 'pending-restart' })
   assert.deepEqual(calls, ['remove:dsh-studio-travel', 'disable:dsh-studio-travel'])
   const after = (await host.request('GET', '/studio-projects/control/studios')).body.studios.find(row => row.id === 'travel')
-  assert.equal(after.pendingRemoval, true)
+  assert.equal(after, undefined)
+  assert.equal((await host.request('GET', '/studio-projects/control/catalog')).body.some(row => row.id === 'travel'), false)
+  assert.equal((await host.request('GET', '/studio-projects/updates')).body.studios.some(row => row.id === 'travel'), false)
+  assert.equal((await host.request('GET', '/studio-projects/travel/')).status, 404)
+  assert.equal(JSON.parse(await readFile(join(dir, 'updates', 'removals.json'), 'utf8'))[0].id, 'travel')
 })
 
 test('请求鉴权：0.3.0 宿主传来 peer 时直接采用，不再调 connection.admit；旧宿主仍由工作室自己鉴权', async (t) => {

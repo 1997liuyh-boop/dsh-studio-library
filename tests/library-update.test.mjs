@@ -40,6 +40,26 @@ test('findLibraryRoot 从运行时目录向上找到主插件根目录', async (
   assert.equal(updates.findLibraryRoot(join(dir, 'elsewhere')), undefined)
 })
 
+test('单个工作室安装清单缺失只标记该行失败，不阻断其他工作室的更新检查', async (t) => {
+  const { dir, updates } = await load(t)
+  const good = join(dir, 'engineering')
+  await mkdir(join(good, 'static'), { recursive: true })
+  await writeFile(join(good, 'package.json'), JSON.stringify({ name: 'dsh-studio-engineering', version: '0.2.0', repository: 'https://github.com/owner/dsh-studio-engineering' }))
+  const registry = { entries: () => [{ id: 'design', root: join(dir, 'broken', 'static') }, { id: 'engineering', root: join(good, 'static') }] }
+  const options = { ...updates.resolveUpdates({ directory: join(dir, 'updates') }), libraryRoot: undefined }
+  const requests = []
+  const manager = { listBundles: async () => [], installBundle: async () => { throw new Error('损坏的包不能进入安装') } }
+  const service = new updates.StudioUpdates(registry, manager, '0.2.2-rc.1', options, async url => { requests.push(url); return new Response('[]') })
+  t.after(() => service.dispose())
+  const report = await service.list()
+  assert.equal(report.studios.find(row => row.id === 'design').state, 'failed')
+  assert.equal(report.studios.find(row => row.id === 'design').error, 'metadata')
+  await service.check('engineering')
+  assert.equal((await service.list()).studios.find(row => row.id === 'engineering').state, 'unpublished')
+  assert.equal(requests.length, 1)
+  await assert.rejects(service.install('design', '0.4.13'), error => error.code === 'metadata')
+})
+
 test('Release 清单与运行时读取格式一致', async (t) => {
   const { assets } = await load(t)
   const pack = assets.parsePackOutput('> prepare\n已生成 [2] 个归档\n[\n  { "name": "dsh-studio-library", "version": "0.1.9", "filename": "dsh-studio-library-0.1.9.tgz" }\n]\n')
