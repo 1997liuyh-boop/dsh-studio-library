@@ -1,12 +1,12 @@
 {
   "name": "dsh-studio-projects",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "工作室共享运行时：页面资源、本机应用连接与共享会话",
   "type": "module",
   "license": "MIT",
   "engines": {
     "node": ">=22",
-    "dsh": "0.2.1-rc.2 || >=0.2.2-rc.1 <0.2.2"
+    "dsh": "0.2.1-rc.2 || >=0.2.2-rc.1 <0.2.2 || >=0.3.0-rc.3 <0.3.1"
   },
   "main": "lib/index.js",
   "exports": {
@@ -31,10 +31,11 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
-      "dsh": "0.2.2-rc.1",
+      "dsh": "0.3.0-rc.3",
       "dshReleases": {
         "0.2.1-rc.2": "experimental",
-        "0.2.2-rc.1": "experimental"
+        "0.2.2-rc.1": "experimental",
+        "0.3.0-rc.3": "experimental"
       }
     }
   },

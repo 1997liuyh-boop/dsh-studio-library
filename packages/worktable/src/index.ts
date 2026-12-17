@@ -221,8 +221,9 @@ function setupTerminal(webServer: any, ctx: any) {
 
   ctx.effect(() => webServer.registerUpgrade({
     path: '/api/worktable/term',
-    handler: (req: any, socket: any, head: any) => {
-      const admission = ctx.connection.admit(req)
+    handler: (req: any, socket: any, head: any, peer?: any) => {
+      // 0.3.0 起宿主已经鉴权并传来 peer；旧宿主没有传，才自己调 connection.admit
+      const admission = peer ? { peer } : ctx.connection.admit(req)
       if ('rejection' in admission || admission.peer.principal.kind !== 'owner') {
         socket.destroy()
         return
@@ -265,8 +266,9 @@ export function apply(ctx: Context) {
   // 文件、终端等本机能力只接受宿主已认证的所有者请求。
   const registerRoute = (route: WebRoute) => ctx.effect(() => webServer.register({
     ...route,
-    handler: (req, res) => {
-      const admission = (ctx as any).connection.admit(req)
+    handler: (req: any, res: any, peer?: any) => {
+      // 0.3.0 起宿主已经鉴权并传来 peer；旧宿主没有传，才自己调 connection.admit
+      const admission = peer ? { peer } : (ctx as any).connection.admit(req)
       if ('rejection' in admission || admission.peer.principal.kind !== 'owner') {
         res.writeHead('rejection' in admission ? admission.rejection : 403)
         res.end()

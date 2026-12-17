@@ -7676,8 +7676,8 @@ async function apply(ctx, config = {}) {
   const toonflow = await createToonflowSessions(ctx, config);
   const control = installStudioControl(ctx, registry, ctx.pluginManager);
   installStudioTasks(ctx, registry);
-  ctx.effect(() => ctx.webServer.register({ kind: "prefix", path: "/studio-projects", async handler(req, res) {
-    const admission = ctx.connection.admit(req);
+  ctx.effect(() => ctx.webServer.register({ kind: "prefix", path: "/studio-projects", async handler(req, res, peer) {
+    const admission = peer ? { peer } : ctx.connection.admit(req);
     if ("rejection" in admission || admission.peer.principal.kind !== "owner") {
       res.writeHead("rejection" in admission ? admission.rejection : 403);
       res.end();

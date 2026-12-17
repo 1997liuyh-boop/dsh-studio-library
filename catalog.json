@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "dsh-studio-library",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "kind": "shared",
   "packages": [
     {

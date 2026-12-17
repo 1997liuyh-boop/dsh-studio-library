@@ -73,13 +73,13 @@ function fakeHost() {
     pluginManager: { listBundles: async () => [], installBundle: async () => ({ application: 'failed' }) },
   }
   /** 向运行时路由发请求，返回状态码与解析后的 JSON。 */
-  host.request = (method, path, body) => new Promise((done, fail) => {
+  host.request = (method, path, body, peer) => new Promise((done, fail) => {
     const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), {
       method, url: path, headers: body === undefined ? {} : { 'content-type': 'application/json' } })
     let status = 0
     const res = { headersSent: false, writeHead(code) { status = code; this.headersSent = true }, end(content) {
       try { done({ status, body: content ? JSON.parse(content.toString()) : undefined }) } catch (error) { fail(error) } } }
-    host.route.handler(req, res).catch(fail)
+    host.route.handler(req, res, peer).catch(fail)
   })
   host.dispose = async () => { for (const dispose of host.disposers.reverse()) await dispose?.() }
   return { host, ctx }
@@ -284,4 +284,38 @@ test('卸载路由：校验来源与参数，把结果与失败原因原样交�
   assert.deepEqual(calls, ['remove:dsh-studio-travel', 'disable:dsh-studio-travel'])
   const after = (await host.request('GET', '/studio-projects/control/studios')).body.studios.find(row => row.id === 'travel')
   assert.equal(after.pendingRemoval, true)
+})
+
+test('请求鉴权：0.3.0 宿主传来 peer 时直接采用，不再调 connection.admit；旧宿主仍由工作室自己鉴权', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'service-admit-'))
+  const saved = process.env.DSH_STUDIO_SKIP_APPS
+  process.env.DSH_STUDIO_SKIP_APPS = '1'
+  t.after(async () => {
+    if (saved === undefined) delete process.env.DSH_STUDIO_SKIP_APPS; else process.env.DSH_STUDIO_SKIP_APPS = saved
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
+  const runtime = await loadRuntime(dir)
+  const { host, ctx } = fakeHost()
+  // 0.3.0 的 connection.admit 只认整理好的请求描述，拿原始请求会抛异常（宿主因此回 400）
+  let admitted = 0
+  let admission = { rejection: 401 }
+  ctx.connection = { admit: () => { admitted += 1; if (admission === 'throw') throw new TypeError('Invalid URL'); return admission } }
+  await runtime.apply(ctx, { updates: { directory: join(dir, 'updates') }, toonflowUrl: 'http://127.0.0.1:9', printfilmUrl: 'http://127.0.0.1:9' })
+  t.after(() => host.dispose())
+
+  // 0.3.0：宿主已经鉴权，peer 是所有者就放行，且不碰 connection.admit
+  admission = 'throw'
+  const owner = await host.request('GET', '/studio-projects/control/catalog', undefined, { principal: { kind: 'owner' } })
+  assert.equal(owner.status, 200)
+  assert.deepEqual(owner.body, [])
+  assert.equal(admitted, 0)
+  // 宿主认出的不是所有者（如远程访客）：拒绝
+  assert.equal((await host.request('GET', '/studio-projects/control/catalog', undefined, { principal: { kind: 'guest' } })).status, 403)
+
+  // 0.2.x：宿主没有传 peer，由 connection.admit 决定
+  admission = { rejection: 401 }
+  assert.equal((await host.request('GET', '/studio-projects/control/catalog')).status, 401)
+  admission = { peer: { principal: { kind: 'owner' } } }
+  assert.equal((await host.request('GET', '/studio-projects/control/catalog')).status, 200)
+  assert.equal(admitted, 2)
 })

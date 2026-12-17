@@ -115,7 +115,7 @@ function resolveDshHomeSafe() {
   cachedDshHome = baseDshHome();
   return cachedDshHome;
 }
-var PLUGIN_VERSION = false ? "dev" : "0.6.6";
+var PLUGIN_VERSION = false ? "dev" : "0.6.7";
 var name = "dsh-worktable";
 var inject = ["webServer", "sessions", "connection"];
 var HEALTH_PATH = "/api/worktable/health";
@@ -270,8 +270,8 @@ function setupTerminal(webServer, ctx) {
   const clampDim = (v, fallback) => Math.min(1024, Math.max(2, Number.isFinite(v) ? v : fallback));
   ctx.effect(() => webServer.registerUpgrade({
     path: "/api/worktable/term",
-    handler: (req, socket, head) => {
-      const admission = ctx.connection.admit(req);
+    handler: (req, socket, head, peer) => {
+      const admission = peer ? { peer } : ctx.connection.admit(req);
       if ("rejection" in admission || admission.peer.principal.kind !== "owner") {
         socket.destroy();
         return;
@@ -337,8 +337,8 @@ function apply(ctx) {
   const webServer = ctx.webServer;
   const registerRoute = (route) => ctx.effect(() => webServer.register({
     ...route,
-    handler: (req, res) => {
-      const admission = ctx.connection.admit(req);
+    handler: (req, res, peer) => {
+      const admission = peer ? { peer } : ctx.connection.admit(req);
       if ("rejection" in admission || admission.peer.principal.kind !== "owner") {
         res.writeHead("rejection" in admission ? admission.rejection : 403);
         res.end();

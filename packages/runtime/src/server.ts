@@ -18,11 +18,15 @@ import { LocalStackServices, printfilmStack, resolvePrintfilmService } from './l
 import { StudioRemovalFailure, StudioRemovals } from './studioRemoval'
 import { DuplicateInstalls } from './pluginDuplicates'
 
+/** 宿主认证出的请求方：只有所有者能用工作室接口。 */
+interface HostPeer { principal: { kind: string } }
+
 interface HostContext {
   provide(name: string, value: StudioProjects): void
   effect(callback: () => () => void | Promise<void>, label: string): void
-  connection: { admit(req: IncomingMessage): { rejection: number } | { peer: { principal: { kind: string } } } }
-  webServer: { register(route: { kind: 'prefix'; path: string; handler(req: IncomingMessage, res: ServerResponse): Promise<void> }): () => void }
+  connection: { admit(req: IncomingMessage): { rejection: number } | { peer: HostPeer } }
+  /** 0.3.0 起宿主先鉴权，再把认证出的 peer 作为第三个参数传给处理函数；0.2.x 不传。 */
+  webServer: { register(route: { kind: 'prefix'; path: string; handler(req: IncomingMessage, res: ServerResponse, peer?: HostPeer): Promise<void> }): () => void }
 }
 export const name = 'dsh-studio-projects'
 export const inject = ['webServer', 'connection', 'tools', 'agents', 'systemPrompt', 'workspaceRegistry', 'pluginManager']
@@ -106,8 +110,9 @@ export async function apply(ctx: HostContext & Context, config: IntegrationConfi
   const toonflow = await createToonflowSessions(ctx, config)
   const control = installStudioControl(ctx, registry, ctx.pluginManager)
   installStudioTasks(ctx, registry)
-  ctx.effect(() => ctx.webServer.register({kind:'prefix',path:'/studio-projects',async handler(req,res) {
-    const admission = ctx.connection.admit(req)
+  ctx.effect(() => ctx.webServer.register({kind:'prefix',path:'/studio-projects',async handler(req,res,peer) {
+    // 0.3.0 起宿主已经鉴权并传来 peer；旧宿主没有传，才自己调 connection.admit
+    const admission = peer ? { peer } : ctx.connection.admit(req)
     if ('rejection' in admission || admission.peer.principal.kind !== 'owner') { res.writeHead('rejection' in admission ? admission.rejection : 403); res.end(); return }
     const url = new URL(req.url ?? '/', 'http://dsh.internal')
     try {
