@@ -21216,7 +21216,27 @@ async function observeStudioTranscript(sessions, conversation, models, sessionId
   }
 }
 
+// src/client/hostRemote.ts
+function remoteService(ctx, name) {
+  if (typeof ctx?.get !== "function") return ctx?.remote?.[name];
+  return ctx.get("remote:" + name) ?? ctx.get("remote." + name);
+}
+
 // src/client/studioModels.ts
+function studioModelRemote(ctx) {
+  const session = () => {
+    const service = remoteService(ctx, "session");
+    if (!service) throw new Error("\u4F1A\u8BDD\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5");
+    return service;
+  };
+  return {
+    catalog: () => {
+      const models = remoteService(ctx, "models");
+      return typeof models?.catalog === "function" ? models.catalog() : session().modelCatalog();
+    },
+    selectModel: (request) => session().selectModel(request)
+  };
+}
 var StudioModels = class {
   constructor(remote, storage) {
     this.remote = remote;
@@ -21242,7 +21262,7 @@ var StudioModels = class {
   async select(id, choice) {
     let selection = choice.selection;
     if (choice.mode === "system") {
-      const catalog = await this.remote.modelCatalog();
+      const catalog = await this.remote.catalog();
       if (!catalog.ok) throw new Error(catalog.error.message);
       selection = catalog.value.default;
     }
@@ -21395,7 +21415,7 @@ async function readSessionPreview(sessions, id) {
   return previewFromEvents(result?.result?.value?.events);
 }
 function presetApiOf(ctx, legacy) {
-  const api = typeof ctx?.get === "function" ? ctx.get("remote.agentPresets") : ctx?.remote?.agentPresets;
+  const api = remoteService(ctx, "agentPresets");
   if (typeof api?.list !== "function" || typeof api?.select !== "function") return legacy;
   return {
     list: async () => ({ result: await api.list() }),
@@ -23765,7 +23785,7 @@ function WorktableSection(props) {
   }, []);
   (0, import_react7.useEffect)(() => {
     const activated = /* @__PURE__ */ new Map();
-    const modelPreferences = new StudioModels(clientCtx.remote.session, localStorage);
+    const modelPreferences = new StudioModels(studioModelRemote(clientCtx), localStorage);
     return installStudioSession({
       isActive: () => splitStore.active && splitStore.spec?.id === "studio-media",
       onWorkspaceChange: (listener) => splitStore.subscribe(listener),
@@ -25044,7 +25064,7 @@ function WorktableSection(props) {
 function StudioFooter(props) {
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(WorktableSection, { ...props, studioShell: true });
 }
-var inject = ["slots", "locale", "sessions", "conversation", "workspaces", "layout", "remote", "remote.session"];
+var inject = ["slots", "locale", "sessions", "conversation", "workspaces", "layout", "remote"];
 function apply(ctx) {
   ctx.effect(() => installSplitNavigation(() => ctx.layout.selectPanel(null)), "\u5DE5\u4F5C\u5BA4\uFF1A\u4E3B\u9875\u9762\u5BFC\u822A");
   installStudioMentions(ctx, (key) => ctx.locale.bind(NS)(key));

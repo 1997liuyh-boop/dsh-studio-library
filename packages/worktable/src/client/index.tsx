@@ -12,7 +12,7 @@ import { installStudioSession } from './studioSession'
 import { installStudioControl } from './studioControl'
 import { installStudioMentions } from './studioMentions'
 import { observeStudioTranscript } from './studioTranscript'
-import { StudioModels } from './studioModels'
+import { StudioModels, studioModelRemote } from './studioModels'
 import { worktableUpgrade } from './hostTransport'
 import { WidgetMountRegistry, newWidgetId, widgetManifestPath, type WidgetBinding } from './widgetMount'
 import { currentSessionOf, openHostSession, sendHostSession, createSessionSnapshotAdapter, childSessionIdsOf, pendingAckOf, sessionRuntimeMs } from './sessionCompat'
@@ -1454,7 +1454,7 @@ function WorktableSection(props: any) {
   }, [])
   useEffect(() => {
     const activated = new Map<string, Promise<void>>()
-    const modelPreferences = new StudioModels(clientCtx.remote.session, localStorage)
+    const modelPreferences = new StudioModels(studioModelRemote(clientCtx), localStorage)
     return installStudioSession({
       isActive: () => splitStore.active && splitStore.spec?.id === 'studio-media',
       onWorkspaceChange: listener => splitStore.subscribe(listener),
@@ -2730,7 +2730,7 @@ function StudioFooter(props: StudioFooterProps) {
   return <WorktableSection {...props} studioShell />
 }
 
-export const inject = ['slots', 'locale', 'sessions', 'conversation', 'workspaces', 'layout', 'remote', 'remote.session']
+export const inject = ['slots', 'locale', 'sessions', 'conversation', 'workspaces', 'layout', 'remote']
 
 export function apply(ctx: any) {
   ctx.effect(() => installSplitNavigation(() => ctx.layout.selectPanel(null)), '工作室：主页面导航')

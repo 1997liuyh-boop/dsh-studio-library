@@ -63,7 +63,7 @@ test('legacy preview uses bounded history with the correct receiver', async () =
 test('preset bridge converts new method arguments and envelope, does not mask failures', async () => {
   const calls = []
   const remote = { async list(...args) { assert.equal(this, remote); assert.equal(args.length, 0); return { ok: true, value: { presets: [] } } }, async select(id, preset) { calls.push([id, preset]); return { ok: false, error: { message: 'not blank' } } } }
-  const api = presetApiOf({ get: name => { assert.equal(name, 'remote.agentPresets'); return remote } }, null)
+  const api = presetApiOf({ get: name => name === 'remote:agentPresets' ? remote : undefined }, null)
   assert.equal((await api.list({})).result.ok, true)
   assert.equal((await api.select({ sessionId: 's', agentPreset: 'p' })).result.error.message, 'not blank')
   assert.deepEqual(calls, [['s', 'p']])

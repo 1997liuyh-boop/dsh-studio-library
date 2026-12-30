@@ -1,3 +1,5 @@
+import { remoteService } from './hostRemote'
+
 
 export function cleanPreviewText(raw: string): string {
   return String(raw ?? '')
@@ -38,7 +40,7 @@ export async function readSessionPreview(sessions: any, id: string): Promise<str
 
 
 export function presetApiOf(ctx: any, legacy: any): any {
-  const api = typeof ctx?.get === 'function' ? ctx.get('remote.agentPresets') : ctx?.remote?.agentPresets
+  const api = remoteService(ctx, 'agentPresets')
   if (typeof api?.list !== 'function' || typeof api?.select !== 'function') return legacy
   return {
     list: async () => ({ result: await api.list() }),

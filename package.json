@@ -6,7 +6,7 @@
   "description": "工作室控制台与共享运行时组合安装包，业务工作室按需安装",
   "engines": {
     "node": ">=22",
-    "dsh": "0.2.1-rc.2 || >=0.2.2-rc.1 <0.2.2 || >=0.3.0-rc.3 <0.3.1"
+    "dsh": "0.2.1-rc.2 || >=0.2.2-rc.1 <0.2.2 || >=0.3.0-rc.3 <0.3.1 || >=0.4.0-rc.2 <0.4.1"
   },
   "repository": {
     "type": "git",
@@ -48,11 +48,12 @@
     },
     "compatibility": {
       "dshReleases": {
+        "0.4.0-rc.2": "experimental",
         "0.3.0-rc.3": "experimental",
         "0.2.2-rc.1": "experimental",
         "0.2.1-rc.2": "experimental"
       },
-      "dsh": "0.3.0-rc.3"
+      "dsh": "0.4.0-rc.2"
     }
   },
   "bundleDependencies": [
